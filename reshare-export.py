@@ -68,7 +68,7 @@ for h in handlers:
 logger.info("Starting export...")
 
 RESH_TYPE_CACHE: dict[str, ReshDataType] = {}
-RESH_FUNC_SYM_CACHE: dict[str,Type] = {}
+RESH_FUNC_SYM_CACHE: dict[Type,ReshDataType] = {}
 
 class ReshNinjaException(Exception):
     pass
@@ -182,11 +182,8 @@ def reshare_from_ninja_type(
         # Binary Ninja maintains handles to type objects
         # We can use these to check identity (`Type.__eq__`)
         # but can't use it as a global identifier as it will change across runs
-        for cache_type_name, cache_type in RESH_FUNC_SYM_CACHE.items():
-            if cache_type == type_obj:
-                type_name=cache_type_name
-                if type_name in RESH_TYPE_CACHE:
-                    return RESH_TYPE_CACHE[type_name]
+        if type_obj in RESH_FUNC_SYM_CACHE:
+            return RESH_FUNC_SYM_CACHE[type_obj]
         # To get here the function signature:
         # - is not associated with a defined function
         # - is not named when referenced from a structure/pointer
@@ -276,7 +273,7 @@ def export_all_symbols(bv: BinaryView) -> list[ReshSymbol]:
                     sym_data_type,
                     type_name
                 )
-                RESH_FUNC_SYM_CACHE[type_name] = sym_data_type
+                RESH_FUNC_SYM_CACHE[sym_data_type] = resh_data_type
                 RESH_TYPE_CACHE[type_name] = resh_data_type
             resh_sym = ReshSymbolPy(
                 address=address_to_resh(sym.address),
