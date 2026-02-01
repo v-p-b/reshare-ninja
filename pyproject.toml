@@ -1,0 +1,9 @@
+[project]
+name = "reshare-ninja"
+version = "0.1.0"
+description = "Reverse-Engineering exchange format export/import scripts for Binary Ninja"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "reshare==0.1.3",
+]
