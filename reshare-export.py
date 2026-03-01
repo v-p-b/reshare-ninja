@@ -14,7 +14,10 @@ from binaryninja import (
     TokenEscapingType,
     NamedTypeReferenceType,
     FunctionType,
-    SymbolType, TypeContainer, demangle_generic, CoreSymbol,
+    SymbolType,
+    TypeContainer,
+    demangle_generic,
+    CoreSymbol,
 )
 from reshare import (
     ReshDataType,
@@ -22,7 +25,8 @@ from reshare import (
     ReshEnumMember,
     ReshFunctionArgument,
     ReshAddress,
-    ReshSymbol, ReshDataTypeContentFunction,
+    ReshSymbol,
+    ReshDataTypeContentFunction,
 )
 from reshare.helpers import (
     ReshDataTypePy,
@@ -35,7 +39,8 @@ from reshare.helpers import (
     ResharePy,
     ReshHelperException,
     ReshDataTypeContentFunctionPy,
-    ReshSymbolPy, ReshFunctionArgumentPy,
+    ReshSymbolPy,
+    ReshFunctionArgumentPy,
 )
 from typing import cast
 import json
@@ -70,31 +75,35 @@ for h in handlers:
 logger.info("Starting export...")
 
 RESH_TYPE_CACHE: dict[str, ReshDataType] = {}
-RESH_FUNC_SYM_CACHE: dict[Type,ReshDataType] = {}
+RESH_FUNC_SYM_CACHE: dict[Type, ReshDataType] = {}
 
-resh_unique_id=0
+resh_unique_id = 0
+
 
 def get_id():
     global resh_unique_id
-    ret=resh_unique_id
-    resh_unique_id+=1
+    ret = resh_unique_id
+    resh_unique_id += 1
     return ret
+
 
 class ReshNinjaException(Exception):
     pass
 
-type_name_re=re.compile(r"^[A-Za-z0-9_]+$")
-type_name_invalid=re.compile(r"[^A-Za-z0-9_]+")
+
+type_name_re = re.compile(r"^[A-Za-z0-9_]+$")
+type_name_invalid = re.compile(r"[^A-Za-z0-9_]+")
 
 
 def canonize_type_name(type_str: str) -> str:
     if type_name_re.match(type_str) is None:
         logger.debug(f"Normalizing {type_str}")
-        type_str = type_name_invalid.sub("_",type_str)
+        type_str = type_name_invalid.sub("_", type_str)
     logger.debug(f">>> Type str: '{type_str}'")
     return type_str
 
-def get_type_name(type_obj: Type) -> str|None:
+
+def get_type_name(type_obj: Type) -> str | None:
     # TODO Is seriously don't like this code but currently see no other way to get normalized names
     logger.debug(f"---- TYPE CLASS: {type_obj.type_class}")
     if type_obj.type_class == TypeClass.FunctionTypeClass:
@@ -114,19 +123,22 @@ def get_type_name(type_obj: Type) -> str|None:
 def reshare_from_ninja_type(
     type_obj: Type, type_name: None | str = None
 ) -> ReshDataType:
-
-    type_name = canonize_type_name(type_name) if type_name is not None else get_type_name(type_obj)
+    type_name = (
+        canonize_type_name(type_name)
+        if type_name is not None
+        else get_type_name(type_obj)
+    )
 
     if " " in type_name or "(" in type_name:
-        print("="*16)
+        print("=" * 16)
         get_type_name(type_obj)
-        print("="*16)
+        print("=" * 16)
         raise ReshNinjaException(f"Invalid name detected! '{type_name}'")
 
     if type_name in RESH_TYPE_CACHE:
         logger.debug(f"Returning '{type_name}' from cache")
         return RESH_TYPE_CACHE[type_name]
-    #if not isinstance(type_name, str):
+    # if not isinstance(type_name, str):
     #    raise ReshNinjaException(f"Invalid type name type! '{type_name}'")
 
     logger.debug(f"Constructing new REshare type for '{type_name}'")
@@ -171,7 +183,7 @@ def reshare_from_ninja_type(
     elif tc == TypeClass.ValueTypeClass:
         logger.warning(f"Unhandled ValueTypeClass '{type_name}'")
     elif tc == TypeClass.NamedTypeReferenceClass:
-        assert(type_name is not None)
+        assert type_name is not None
         # TODO we somehow end up with infinite recursion here...
         # TODO implement type aliases to avoid duplicate types
         logger.debug(f"Creating type reference '{type_name}'")
@@ -206,12 +218,12 @@ def reshare_from_ninja_type(
         # created/looked up during symbol loading
         # Function signatures are handled during symbol loading
 
-        found=False
+        found = False
         if type_name is not None:
             # Type is named, probably because it's references from a struct
-            func_obj:FunctionType=cast(FunctionType, type_obj)
+            func_obj: FunctionType = cast(FunctionType, type_obj)
             content = get_function_type_content(func_obj)
-            found=True
+            found = True
         # Binary Ninja maintains handles to type objects
         # We can use these to check identity (`Type.__eq__`)
         # but can't use it as a global identifier as it will change across runs
@@ -222,21 +234,25 @@ def reshare_from_ninja_type(
         # - is not named when referenced from a structure/pointer
         # - ???
         if not found:
-            #print(repr(RESH_FUNC_SYM_CACHE.keys()))
-            raise ReshNinjaException(f"Function signature not associated to symbol! {repr(type_obj)}")
+            # print(repr(RESH_FUNC_SYM_CACHE.keys()))
+            raise ReshNinjaException(
+                f"Function signature not associated to symbol! {repr(type_obj)}"
+            )
     elif tc == TypeClass.PointerTypeClass:
         logger.debug(f"Creating pointer '{type_name}'")
         pointer_obj: PointerType = cast(PointerType, type_obj)
         target_name: str = "dummy"
         try:
-            target_name=str(pointer_obj.target.name)
+            target_name = str(pointer_obj.target.name)
         except NotImplementedError:
-            assert(type_name is not None)
-            target_name=type_name+"_T" # We mark the target type as we don't know if the pointer type is appropriately marked with *'s
-            #type_name+="*"
-            #ret.name=type_name
+            assert type_name is not None
+            target_name = (
+                type_name + "_T"
+            )  # We mark the target type as we don't know if the pointer type is appropriately marked with *'s
+            # type_name+="*"
+            # ret.name=type_name
 
-        RESH_TYPE_CACHE[type_name] = ret # type: ignore
+        RESH_TYPE_CACHE[type_name] = ret  # type: ignore
         target_type = reshare_from_ninja_type(pointer_obj.target, target_name)
         content = ReshDataTypeContentPointerPy(target_type=target_type.name)
     else:
@@ -247,6 +263,7 @@ def reshare_from_ninja_type(
         raise ReshNinjaException(f"Type name is None! {type_obj}")
     RESH_TYPE_CACHE[type_name] = ret
     return ret
+
 
 def get_function_type_content(func_obj: FunctionType) -> ReshDataTypeContentFunction:
     resh_ret_type = reshare_from_ninja_type(func_obj.return_value)
@@ -259,6 +276,7 @@ def get_function_type_content(func_obj: FunctionType) -> ReshDataTypeContentFunc
         return_type=resh_ret_type.name, arguments=arguments
     )
     return content
+
 
 def export_all_types(bv):
     # The type container holds every type defined for this database
@@ -288,28 +306,30 @@ def export_all_symbols(bv: BinaryView) -> list[ReshSymbol]:
     all_symbols = []
     for sym_key, sym_list in bv.symbols.items():
         for sym in sym_list:
-            if sym.type==SymbolType.FunctionSymbol:
+            if sym.type == SymbolType.FunctionSymbol:
                 # Skipping Function symbols, will deal with those later
                 continue
             logger.debug(f"Symbol Type: {sym.type} address: {sym.address:X}")
             resh_data_type = None
-            if sym.address in bv.data_vars and bv.data_vars[sym.address].type is not None:
-                logger.debug(f"  symbols data_vary type: {bv.data_vars[sym.address].type}")
-                sym_data_type=bv.data_vars[sym.address].type
-                type_name=None
+            if (
+                sym.address in bv.data_vars
+                and bv.data_vars[sym.address].type is not None
+            ):
+                logger.debug(
+                    f"  symbols data_vary type: {bv.data_vars[sym.address].type}"
+                )
+                sym_data_type = bv.data_vars[sym.address].type
+                type_name = None
                 try:
-                    type_name=str(sym_data_type.name)
+                    type_name = str(sym_data_type.name)
                 except NotImplementedError:
                     pass
 
-                if type_name is None or len(type_name)==0:
-                    type_name=f"resh_sym_{sym.name}"
+                if type_name is None or len(type_name) == 0:
+                    type_name = f"resh_sym_{sym.name}"
 
                 logger.debug(f"Symbol data type name: '{type_name}'")
-                resh_data_type = reshare_from_ninja_type(
-                    sym_data_type,
-                    type_name
-                )
+                resh_data_type = reshare_from_ninja_type(sym_data_type, type_name)
                 RESH_FUNC_SYM_CACHE[sym_data_type] = resh_data_type
                 RESH_TYPE_CACHE[type_name] = resh_data_type
             resh_sym = ReshSymbolPy(
@@ -320,30 +340,34 @@ def export_all_symbols(bv: BinaryView) -> list[ReshSymbol]:
 
             all_symbols.append(resh_sym)
     for func in bv.functions:
-        demangle_result=demangle_generic(bv.platform, func.name, bv)
-        func_name=func.name
+        demangle_result = demangle_generic(bv.platform, func.name, bv)
+        func_name = func.name
         if demangle_result is not None:
-           func_name=demangle_result[1][0]
+            func_name = demangle_result[1][0]
             # TODO use demangled type?
         try:
-            resh_signature_content=get_function_type_content(func.type)
-        except KeyError: # Binary Ninja bug
+            resh_signature_content = get_function_type_content(func.type)
+        except KeyError:  # Binary Ninja bug
             # File ".../python/binaryninja/types.py", line 1927, in create
             #    return Types[type_class](handle, platform, confidence)
             #           ~~~~~^^^^^^^^^^^^
             # KeyError: <TypeClass.ValueTypeClass: 10>
             logger.debug(f"Caught Binary Ninja bug, skipping {func.name}")
-            #raise
+            # raise
             continue
-        resh_signature_name=f"resh_func_{func_name}"
-        resh_signature_type = ReshDataTypePy(name=resh_signature_name, size=func.type.width, content=resh_signature_content)
+        resh_signature_name = f"resh_func_{func_name}"
+        resh_signature_type = ReshDataTypePy(
+            name=resh_signature_name,
+            size=func.type.width,
+            content=resh_signature_content,
+        )
         resh_sym = ReshSymbolPy(
             address=address_to_resh(func.start),
             name=func_name,
             type=resh_signature_type.name,
         )
         all_symbols.append(resh_sym)
-        RESH_FUNC_SYM_CACHE[resh_signature_name]=func.type
+        RESH_FUNC_SYM_CACHE[resh_signature_name] = func.type
         RESH_TYPE_CACHE[resh_signature_name] = resh_signature_type
     return all_symbols
 
@@ -358,7 +382,6 @@ def main(bv: BinaryView):
 
     export_all_types(bv)
     export.data_types.extend([v for _, v in RESH_TYPE_CACHE.items()])
-
 
     with open(EXPORT_PATH, "w") as out:
         out.write(json.dumps(export.to_json_data(), indent=2))
