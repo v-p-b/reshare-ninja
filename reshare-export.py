@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+import re
+
 from binaryninja import (
     TypeClass,
     Type,
@@ -12,7 +14,7 @@ from binaryninja import (
     TokenEscapingType,
     NamedTypeReferenceType,
     FunctionType,
-    SymbolType, TypeContainer,
+    SymbolType, TypeContainer, demangle_generic, CoreSymbol,
 )
 from reshare import (
     ReshDataType,
@@ -70,29 +72,56 @@ logger.info("Starting export...")
 RESH_TYPE_CACHE: dict[str, ReshDataType] = {}
 RESH_FUNC_SYM_CACHE: dict[Type,ReshDataType] = {}
 
+resh_unique_id=0
+
+def get_id():
+    global resh_unique_id
+    ret=resh_unique_id
+    resh_unique_id+=1
+    return ret
+
 class ReshNinjaException(Exception):
     pass
 
+type_name_re=re.compile(r"^[A-Za-z0-9_]+$")
+type_name_invalid=re.compile(r"[^A-Za-z0-9_]+")
+
+
+def canonize_type_name(type_str: str) -> str:
+    if type_name_re.match(type_str) is None:
+        logger.debug(f"Normalizing {type_str}")
+        type_str = type_name_invalid.sub("_",type_str)
+    logger.debug(f">>> Type str: '{type_str}'")
+    return type_str
+
 def get_type_name(type_obj: Type) -> str|None:
-    # TODO review
+    # TODO Is seriously don't like this code but currently see no other way to get normalized names
+    logger.debug(f"---- TYPE CLASS: {type_obj.type_class}")
     if type_obj.type_class == TypeClass.FunctionTypeClass:
+        logger.debug("------- FunctionTypeClass ----------")
         return None
+
+    for token in type_obj.get_tokens():
+        logger.debug(f"-------- {token.type} {token.text}")
+
     type_str = type_obj.get_string(
         escaping=TokenEscapingType.ReplaceInvalidCharsEscapingType
-    )
-    #logger.debug(f">>> Type str: {type_str}")
-    parts = type_str.split(" ")
-    if len(parts) > 1:
-        return parts[1]
-    return type_str
+    ).strip()
+
+    return canonize_type_name(type_str)
 
 
 def reshare_from_ninja_type(
     type_obj: Type, type_name: None | str = None
 ) -> ReshDataType:
 
-    if type_name is None:
-       type_name = get_type_name(type_obj)
+    type_name = canonize_type_name(type_name) if type_name is not None else get_type_name(type_obj)
+
+    if " " in type_name or "(" in type_name:
+        print("="*16)
+        get_type_name(type_obj)
+        print("="*16)
+        raise ReshNinjaException(f"Invalid name detected! '{type_name}'")
 
     if type_name in RESH_TYPE_CACHE:
         logger.debug(f"Returning '{type_name}' from cache")
@@ -143,14 +172,18 @@ def reshare_from_ninja_type(
         logger.warning(f"Unhandled ValueTypeClass '{type_name}'")
     elif tc == TypeClass.NamedTypeReferenceClass:
         assert(type_name is not None)
+        # TODO we somehow end up with infinite recursion here...
         # TODO implement type aliases to avoid duplicate types
         logger.debug(f"Creating type reference '{type_name}'")
         typeref_obj: NamedTypeReferenceType = cast(NamedTypeReferenceType, type_obj)
         target_type = typeref_obj.target(bv)
-        resh_ref_type = reshare_from_ninja_type(target_type, type_name)
-        if type_name != get_type_name(target_type):
-            RESH_TYPE_CACHE[type_name] = resh_ref_type
-        return resh_ref_type
+        if target_type is not None:
+            resh_ref_type = reshare_from_ninja_type(target_type, type_name)
+            if type_name != get_type_name(target_type):
+                RESH_TYPE_CACHE[type_name] = resh_ref_type
+            return resh_ref_type
+        else:
+            logger.warning(f"Can't find target type for type reference {type_name}")
     elif tc == TypeClass.WideCharTypeClass:
         logger.warning(f"Unhandled WideCharType '{type_name}'")
     elif tc == TypeClass.EnumerationTypeClass:
@@ -255,9 +288,13 @@ def export_all_symbols(bv: BinaryView) -> list[ReshSymbol]:
     all_symbols = []
     for sym_key, sym_list in bv.symbols.items():
         for sym in sym_list:
-            logger.debug(f"Symbol Type: {sym.type}")
+            if sym.type==SymbolType.FunctionSymbol:
+                # Skipping Function symbols, will deal with those later
+                continue
+            logger.debug(f"Symbol Type: {sym.type} address: {sym.address:X}")
             resh_data_type = None
-            if sym.address in bv.data_vars:
+            if sym.address in bv.data_vars and bv.data_vars[sym.address].type is not None:
+                logger.debug(f"  symbols data_vary type: {bv.data_vars[sym.address].type}")
                 sym_data_type=bv.data_vars[sym.address].type
                 type_name=None
                 try:
@@ -282,20 +319,32 @@ def export_all_symbols(bv: BinaryView) -> list[ReshSymbol]:
             )
 
             all_symbols.append(resh_sym)
-    """
     for func in bv.functions:
-        resh_signature_content=get_function_type_content(func.type)
-        resh_signature_name=f"resh_func_{func.name}"
+        demangle_result=demangle_generic(bv.platform, func.name, bv)
+        func_name=func.name
+        if demangle_result is not None:
+           func_name=demangle_result[1][0]
+            # TODO use demangled type?
+        try:
+            resh_signature_content=get_function_type_content(func.type)
+        except KeyError: # Binary Ninja bug
+            # File ".../python/binaryninja/types.py", line 1927, in create
+            #    return Types[type_class](handle, platform, confidence)
+            #           ~~~~~^^^^^^^^^^^^
+            # KeyError: <TypeClass.ValueTypeClass: 10>
+            logger.debug(f"Caught Binary Ninja bug, skipping {func.name}")
+            #raise
+            continue
+        resh_signature_name=f"resh_func_{func_name}"
         resh_signature_type = ReshDataTypePy(name=resh_signature_name, size=func.type.width, content=resh_signature_content)
         resh_sym = ReshSymbolPy(
             address=address_to_resh(func.start),
-            name=func.name,
+            name=func_name,
             type=resh_signature_type.name,
         )
         all_symbols.append(resh_sym)
         RESH_FUNC_SYM_CACHE[resh_signature_name]=func.type
         RESH_TYPE_CACHE[resh_signature_name] = resh_signature_type
-    """
     return all_symbols
 
 
